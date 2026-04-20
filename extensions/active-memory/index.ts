@@ -1707,6 +1707,46 @@ async function runRecallSubagent(params: {
   }
 }
 
+function createAbortErrorFromSignal(signal: AbortSignal): Error {
+  const reason = "reason" in signal ? signal.reason : undefined;
+  if (reason instanceof Error) {
+    return reason;
+  }
+  const error =
+    reason !== undefined
+      ? new Error("Operation aborted", { cause: reason })
+      : new Error("Operation aborted");
+  error.name = "AbortError";
+  return error;
+}
+
+async function raceRecallSubagentWithAbort<T>(
+  promise: Promise<T>,
+  signal?: AbortSignal,
+): Promise<T> {
+  if (!signal) {
+    return await promise;
+  }
+  if (signal.aborted) {
+    throw createAbortErrorFromSignal(signal);
+  }
+  promise.catch(() => {});
+  let abortListener: (() => void) | undefined;
+  const abortPromise = new Promise<never>((_, reject) => {
+    abortListener = () => {
+      reject(createAbortErrorFromSignal(signal));
+    };
+    signal.addEventListener("abort", abortListener, { once: true });
+  });
+  try {
+    return await Promise.race([promise, abortPromise]);
+  } finally {
+    if (abortListener) {
+      signal.removeEventListener("abort", abortListener);
+    }
+  }
+}
+
 async function maybeResolveActiveRecall(params: {
   api: OpenClawPluginApi;
   config: ResolvedActiveRecallPluginConfig;
@@ -1771,11 +1811,15 @@ async function maybeResolveActiveRecall(params: {
   timeoutId.unref?.();
 
   try {
-    const { rawReply, transcriptPath, searchDebug } = await runRecallSubagent({
+    const recallRun = runRecallSubagent({
       ...params,
       modelRef: resolvedModelRef,
       abortSignal: controller.signal,
     });
+    const { rawReply, transcriptPath, searchDebug } = await raceRecallSubagentWithAbort(
+      recallRun,
+      controller.signal,
+    );
     const summary = truncateSummary(
       normalizeActiveSummary(rawReply) ?? "",
       params.config.maxSummaryChars,

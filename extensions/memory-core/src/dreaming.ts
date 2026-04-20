@@ -690,7 +690,12 @@ export function registerShortTermPromotionDreaming(api: OpenClawPluginApi): void
     }
     const cron = resolveCronServiceFromStartupSource(startupCronSource);
     const configKey = runtimeConfigKey(config);
-    if (!cron && config.enabled && !unavailableCronWarningEmitted) {
+    if (
+      params.reason === "runtime" &&
+      !cron &&
+      config.enabled &&
+      !unavailableCronWarningEmitted
+    ) {
       api.logger.warn(
         "memory-core: managed dreaming cron could not be reconciled (cron service unavailable).",
       );
